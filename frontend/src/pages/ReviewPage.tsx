@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AnswerResponse,
   Question,
+  confirmOpenMeaning,
   fetchNextQuestion,
   fetchReviewTimeline,
   ReviewTimelineBucket,
@@ -25,8 +26,10 @@ const ReviewPage = () => {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [correctAnswer, setCorrectAnswer] = useState<any>(null);
   const [lastCorrect, setLastCorrect] = useState<boolean | null>(null);
-  const [questionChatOpen, setQuestionChatOpen] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmStatus, setConfirmStatus] = useState("");
   const [sessionComplete, setSessionComplete] = useState(false);
   const [totalQuestions, setTotalQuestions] = useState(0);
   const [answeredCount, setAnsweredCount] = useState(0);
@@ -68,7 +71,9 @@ const ReviewPage = () => {
     setFeedbackOpen(false);
     setCorrectAnswer(null);
     setLastCorrect(null);
-    setQuestionChatOpen(false);
+    setNeedsConfirmation(false);
+    setConfirming(false);
+    setConfirmStatus("");
     setSubmitted(false);
     setSessionComplete(false);
   };
@@ -102,7 +107,9 @@ const ReviewPage = () => {
       setFeedbackOpen(false);
       setCorrectAnswer(null);
       setLastCorrect(null);
-      setQuestionChatOpen(false);
+      setNeedsConfirmation(false);
+      setConfirming(false);
+      setConfirmStatus("");
       setSessionComplete(false);
       const next = await fetchNextQuestion(response.session_id);
       setCurrentQuestion(next);
@@ -135,8 +142,18 @@ const ReviewPage = () => {
     }
     setCorrectAnswer(response.correct_answer ?? null);
     setLastCorrect(response.correct);
-    setQuestionChatOpen(true);
     setSubmitted(true);
+    if (response.needs_confirmation) {
+      setNeedsConfirmation(true);
+      setConfirmStatus("");
+      return;
+    }
+    setNeedsConfirmation(false);
+    setConfirmStatus("");
+    await finalizeAnswerResponse(response, sessionId);
+  };
+
+  const finalizeAnswerResponse = async (response: AnswerResponse, activeSessionId: number) => {
     if (response.session_complete) {
       setSessionComplete(true);
       setNextQuestion(null);
@@ -145,13 +162,34 @@ const ReviewPage = () => {
     } else if (response.next_question) {
       setNextQuestion(response.next_question);
     } else {
-      const next = await fetchNextQuestion(sessionId);
+      const next = await fetchNextQuestion(activeSessionId);
       setNextQuestion(next);
     }
     setAnsweredCount((count) => Math.min(count + 1, totalQuestions));
   };
 
+  const handleConfirmEvaluation = async (accept: boolean) => {
+    if (!sessionId || !currentQuestion || confirming) {
+      return;
+    }
+    setConfirming(true);
+    setConfirmStatus("");
+    try {
+      const response = await confirmOpenMeaning(sessionId, currentQuestion.id, accept);
+      setNeedsConfirmation(false);
+      setLastCorrect(response.correct);
+      await finalizeAnswerResponse(response, sessionId);
+    } catch (err) {
+      setConfirmStatus("Confirmation failed. Try again.");
+    } finally {
+      setConfirming(false);
+    }
+  };
+
   const handleNext = () => {
+    if (needsConfirmation) {
+      return;
+    }
     if (sessionComplete) {
       resetSession();
       return;
@@ -167,7 +205,9 @@ const ReviewPage = () => {
     setFeedbackOpen(false);
     setCorrectAnswer(null);
     setLastCorrect(null);
-    setQuestionChatOpen(false);
+    setNeedsConfirmation(false);
+    setConfirming(false);
+    setConfirmStatus("");
   };
 
   const handleCancel = async () => {
@@ -183,7 +223,7 @@ const ReviewPage = () => {
   const disableStart = loadingSession || sessionActive;
 
   useEffect(() => {
-    if (!showModal || (!submitted && !sessionComplete)) {
+    if (!showModal || (!submitted && !sessionComplete) || needsConfirmation) {
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
@@ -194,7 +234,7 @@ const ReviewPage = () => {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [showModal, submitted, sessionComplete, handleNext]);
+  }, [showModal, submitted, sessionComplete, needsConfirmation, handleNext]);
 
   useEffect(() => {
     if (!showModal) {
@@ -372,6 +412,39 @@ const ReviewPage = () => {
                       {feedbackTranslation}
                     </div>
                   </div>
+                  {needsConfirmation && currentQuestion?.type === "open_meaning" && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {lastCorrect ? (
+                        <button
+                          className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700"
+                          onClick={() => handleConfirmEvaluation(true)}
+                          disabled={confirming}
+                        >
+                          Accept evaluation
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                            onClick={() => handleConfirmEvaluation(true)}
+                            disabled={confirming}
+                          >
+                            Accept (mark incorrect)
+                          </button>
+                          <button
+                            className="rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
+                            onClick={() => handleConfirmEvaluation(false)}
+                            disabled={confirming}
+                          >
+                            Mark as correct
+                          </button>
+                        </>
+                      )}
+                      {confirmStatus && (
+                        <span className="text-xs text-rose-500">{confirmStatus}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -380,26 +453,16 @@ const ReviewPage = () => {
                 Review complete. Press finish to close.
               </div>
             )}
-            {submitted && currentQuestion && !questionChatOpen && (
-              <div className="flex justify-end">
-                <button
-                  className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-                  onClick={() => setQuestionChatOpen(true)}
-                >
-                  Ask about this question
-                </button>
-              </div>
-            )}
             <div className="flex justify-end gap-2">
               <button
                 className={[
                   "rounded-md px-4 py-2 text-sm font-semibold transition",
-                  submitted || sessionComplete
+                  submitted && !needsConfirmation || sessionComplete
                     ? "bg-slate-900 text-white hover:bg-slate-700"
                     : "cursor-not-allowed bg-slate-300 text-slate-500"
                 ].join(" ")}
                 onClick={handleNext}
-                disabled={!submitted && !sessionComplete}
+                disabled={needsConfirmation || (!submitted && !sessionComplete)}
               >
                 {sessionComplete ? "Finish" : "Next question"}
               </button>
@@ -407,8 +470,7 @@ const ReviewPage = () => {
             {currentQuestion && (
               <QuestionChatPanel
                 questionId={currentQuestion.id}
-                visible={submitted && questionChatOpen}
-                onClose={() => setQuestionChatOpen(false)}
+                visible={submitted}
               />
             )}
           </div>

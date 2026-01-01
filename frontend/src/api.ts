@@ -63,6 +63,7 @@ export interface AnswerResponse {
   reason?: string | null;
   translation?: string | null;
   correct_answer?: any;
+  needs_confirmation?: boolean;
 }
 
 export interface ReviewTimelineBucket {
@@ -295,6 +296,25 @@ export async function submitAnswer(
   });
   if (!res.ok) {
     throw new Error("Failed to submit answer");
+  }
+  return res.json();
+}
+
+export async function confirmOpenMeaning(
+  sessionId: number,
+  questionId: number,
+  accept: boolean
+): Promise<AnswerResponse> {
+  const res = await fetch(`${API_BASE}/sessions/${sessionId}/confirm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      question_id: questionId,
+      accept
+    })
+  });
+  if (!res.ok) {
+    throw new Error("Failed to confirm evaluation");
   }
   return res.json();
 }

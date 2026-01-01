@@ -5,10 +5,9 @@ import { applyToneNumberInput } from "../utils/toneInput";
 interface QuestionChatPanelProps {
   questionId: number;
   visible: boolean;
-  onClose: () => void;
 }
 
-const QuestionChatPanel = ({ questionId, visible, onClose }: QuestionChatPanelProps) => {
+const QuestionChatPanel = ({ questionId, visible }: QuestionChatPanelProps) => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [status, setStatus] = useState("");
@@ -57,9 +56,6 @@ const QuestionChatPanel = ({ questionId, visible, onClose }: QuestionChatPanelPr
     <div className="absolute right-0 top-0 !mt-0 flex h-full w-80 translate-x-[calc(100%+16px)] flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-xl">
       <div className="flex items-center justify-between">
         <div className="text-sm font-semibold text-slate-800">Ask about this question</div>
-        <button className="text-xs text-slate-500 hover:text-slate-700" onClick={onClose}>
-          Close
-        </button>
       </div>
       <div className="mt-3 flex flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
         <div className="flex-1 overflow-y-auto p-3 text-sm text-slate-700">

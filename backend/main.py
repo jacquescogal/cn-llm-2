@@ -1,5 +1,6 @@
 import json
 import time
+import sqlite3
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException
@@ -109,6 +110,7 @@ class AnswerResponse(BaseModel):
     reason: Optional[str] = None
     translation: Optional[str] = None
     correct_answer: Optional[Any] = None
+    needs_confirmation: bool = False
 
 
 class ChatMessage(BaseModel):
@@ -130,6 +132,11 @@ class QuestionChatRequest(BaseModel):
 
 class QuestionChatResponse(BaseModel):
     message: str
+
+
+class OpenMeaningConfirmRequest(BaseModel):
+    question_id: int
+    accept: bool
 
 
 class ReviewSessionRequest(BaseModel):
@@ -1002,6 +1009,48 @@ def next_question(session_id: int) -> Optional[QuestionDTO]:
     finally:
         conn.close()
 
+def handle_open_meaning_answer(
+    conn: sqlite3.Connection, session_id: int, payload: AnswerRequest, row: Any
+) -> AnswerResponse:
+    prompt = json.loads(row["prompt"])
+    sentence = prompt.get("sentence", "")
+    try:
+        result = evaluate_open_meaning(sentence, str(payload.answer))
+        correct = bool(result.get("correct"))
+        reason = result.get("feedback") or result.get("reason")
+        if not reason:
+            reason = "Correct." if correct else "Not quite."
+        translation = result.get("translation")
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    conn.execute(
+        """
+        UPDATE review_session_items
+        SET pending_correct = ?, pending_answer = ?, pending_reason = ?,
+            pending_translation = ?, pending_elapsed_ms = ?
+        WHERE session_id = ? AND question_id = ?
+        """,
+        (
+            int(correct),
+            str(payload.answer),
+            reason,
+            translation,
+            payload.elapsed_ms,
+            session_id,
+            payload.question_id,
+        ),
+    )
+    conn.commit()
+    return AnswerResponse(
+        correct=bool(correct),
+        session_complete=False,
+        next_question=None,
+        reason=reason,
+        translation=translation,
+        correct_answer=None,
+        needs_confirmation=True,
+    )
+
 
 @app.post("/sessions/{session_id}/answer", response_model=AnswerResponse)
 def answer_question(session_id: int, payload: AnswerRequest) -> AnswerResponse:
@@ -1020,24 +1069,13 @@ def answer_question(session_id: int, payload: AnswerRequest) -> AnswerResponse:
         )
         if not row:
             raise HTTPException(status_code=404, detail="Question not in session")
+        if row["type"] == "open_meaning":
+            return handle_open_meaning_answer(conn, session_id, payload, row)
         reason: Optional[str] = None
         translation: Optional[str] = None
         correct_answer: Optional[Any] = None
-        if row["type"] == "open_meaning":
-            prompt = json.loads(row["prompt"])
-            sentence = prompt.get("sentence", "")
-            try:
-                result = evaluate_open_meaning(sentence, str(payload.answer))
-                correct = bool(result.get("correct"))
-                reason = result.get("feedback") or result.get("reason")
-                if not reason:
-                    reason = "Correct." if correct else "Not quite."
-                translation = result.get("translation")
-            except RuntimeError as exc:
-                raise HTTPException(status_code=500, detail=str(exc)) from exc
-        else:
-            correct_answer = parse_answer(row["answer"])
-            correct = payload.answer == correct_answer
+        correct_answer = parse_answer(row["answer"])
+        correct = payload.answer == correct_answer
 
         if row["session_type"] == "review":
             state_row = fetch_one(
@@ -1143,6 +1181,153 @@ def answer_question(session_id: int, payload: AnswerRequest) -> AnswerResponse:
             reason=reason,
             translation=translation,
             correct_answer=correct_answer,
+            needs_confirmation=False,
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/sessions/{session_id}/confirm", response_model=AnswerResponse)
+def confirm_open_meaning(
+    session_id: int, payload: OpenMeaningConfirmRequest
+) -> AnswerResponse:
+    conn = get_connection()
+    try:
+        row = fetch_one(
+            conn,
+            """
+            SELECT qc.answer, qc.type, qc.prompt, qc.scope, rs.session_type, rsi.question_id,
+                   rsi.pending_correct, rsi.pending_reason, rsi.pending_translation, rsi.pending_elapsed_ms
+            FROM review_session_items rsi
+            JOIN question_cards qc ON qc.id = rsi.question_id
+            JOIN review_sessions rs ON rs.id = rsi.session_id
+            WHERE rsi.session_id = ? AND rsi.question_id = ?
+            """,
+            (session_id, payload.question_id),
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Question not in session")
+        if row["type"] != "open_meaning":
+            raise HTTPException(status_code=400, detail="Confirmation only for open meaning")
+        if row["pending_correct"] is None:
+            raise HTTPException(status_code=400, detail="No pending evaluation to confirm")
+
+        pending_correct = bool(row["pending_correct"])
+        if pending_correct and not payload.accept:
+            raise HTTPException(status_code=400, detail="Cannot override a correct evaluation")
+
+        final_correct = pending_correct if payload.accept else True
+
+        if row["session_type"] == "review":
+            state_row = fetch_one(
+                conn,
+                "SELECT * FROM card_states WHERE card_id = ?",
+                (row["question_id"],),
+            )
+            if state_row:
+                card = card_from_row(state_row)
+                rating = rating_from_performance(
+                    bool(final_correct), row["scope"], row["pending_elapsed_ms"]
+                )
+                updated = review_card_state(card, rating, state_row)
+                conn.execute(
+                    """
+                    UPDATE card_states
+                    SET due_ts = ?, stability = ?, difficulty = ?, elapsed_days = ?,
+                        scheduled_days = ?, reps = ?, lapses = ?, state = ?, step = ?, last_review_ts = ?
+                    WHERE card_id = ?
+                    """,
+                    (
+                        updated["due_ts"],
+                        updated["stability"],
+                        updated["difficulty"],
+                        updated["elapsed_days"],
+                        updated["scheduled_days"],
+                        updated["reps"],
+                        updated["lapses"],
+                        updated["state"],
+                        updated["step"],
+                        updated["last_review_ts"],
+                        row["question_id"],
+                    ),
+                )
+
+        conn.execute(
+            """
+            UPDATE review_session_items
+            SET is_answered = 1,
+                pending_correct = NULL,
+                pending_answer = NULL,
+                pending_reason = NULL,
+                pending_translation = NULL,
+                pending_elapsed_ms = NULL
+            WHERE session_id = ? AND question_id = ?
+            """,
+            (session_id, payload.question_id),
+        )
+
+        remaining = fetch_one(
+            conn,
+            "SELECT 1 FROM review_session_items WHERE session_id = ? AND is_answered = 0",
+            (session_id,),
+        )
+        session_complete = remaining is None
+        next_q: Optional[QuestionDTO] = None
+        if session_complete:
+            if row["session_type"] == "learn":
+                word_row = fetch_one(
+                    conn, "SELECT word_id FROM review_sessions WHERE id = ?", (session_id,)
+                )
+                if word_row:
+                    conn.execute(
+                        "UPDATE words SET is_learned = 1, learned_at = ? WHERE word_id = ?",
+                        (int(time.time()), word_row["word_id"]),
+                    )
+                    activate_eligible_cards(conn)
+            conn.execute(
+                "UPDATE review_sessions SET status = 'completed', completed_at = ? WHERE id = ?",
+                (int(time.time()), session_id),
+            )
+            record_daily_snapshot(conn)
+        else:
+            if row["session_type"] == "review":
+                next_row = fetch_one(
+                    conn,
+                    """
+                    SELECT qc.*
+                    FROM review_session_items rsi
+                    JOIN question_cards qc ON qc.id = rsi.question_id
+                    WHERE rsi.session_id = ? AND rsi.is_answered = 0
+                    ORDER BY RANDOM()
+                    LIMIT 1
+                    """,
+                    (session_id,),
+                )
+            else:
+                next_row = fetch_one(
+                    conn,
+                    """
+                    SELECT qc.*
+                    FROM review_session_items rsi
+                    JOIN question_cards qc ON qc.id = rsi.question_id
+                    WHERE rsi.session_id = ? AND rsi.is_answered = 0
+                    ORDER BY rsi.question_id ASC
+                    LIMIT 1
+                    """,
+                    (session_id,),
+                )
+            if next_row:
+                next_q = row_to_question(next_row)
+
+        conn.commit()
+        return AnswerResponse(
+            correct=bool(final_correct),
+            session_complete=session_complete,
+            next_question=next_q,
+            reason=row["pending_reason"],
+            translation=row["pending_translation"],
+            correct_answer=None,
+            needs_confirmation=False,
         )
     finally:
         conn.close()

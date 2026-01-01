@@ -113,7 +113,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS review_session_items (
             session_id INTEGER NOT NULL,
             question_id INTEGER NOT NULL,
-            is_answered INTEGER NOT NULL DEFAULT 0
+            is_answered INTEGER NOT NULL DEFAULT 0,
+            pending_correct INTEGER,
+            pending_answer TEXT,
+            pending_reason TEXT,
+            pending_translation TEXT,
+            pending_elapsed_ms INTEGER
         );
 
         CREATE TABLE IF NOT EXISTS card_states (
@@ -160,6 +165,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
         """
     )
     ensure_session_columns(conn)
+    ensure_session_item_columns(conn)
     ensure_card_state_columns(conn)
     ensure_word_columns(conn)
     conn.commit()
@@ -172,6 +178,22 @@ def ensure_session_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE review_sessions ADD COLUMN session_type TEXT DEFAULT 'learn'")
     if "completed_at" not in names:
         conn.execute("ALTER TABLE review_sessions ADD COLUMN completed_at INTEGER")
+    conn.commit()
+
+
+def ensure_session_item_columns(conn: sqlite3.Connection) -> None:
+    cols = fetch_all(conn, "PRAGMA table_info(review_session_items)")
+    names = {row["name"] for row in cols}
+    if "pending_correct" not in names:
+        conn.execute("ALTER TABLE review_session_items ADD COLUMN pending_correct INTEGER")
+    if "pending_answer" not in names:
+        conn.execute("ALTER TABLE review_session_items ADD COLUMN pending_answer TEXT")
+    if "pending_reason" not in names:
+        conn.execute("ALTER TABLE review_session_items ADD COLUMN pending_reason TEXT")
+    if "pending_translation" not in names:
+        conn.execute("ALTER TABLE review_session_items ADD COLUMN pending_translation TEXT")
+    if "pending_elapsed_ms" not in names:
+        conn.execute("ALTER TABLE review_session_items ADD COLUMN pending_elapsed_ms INTEGER")
     conn.commit()
 
 

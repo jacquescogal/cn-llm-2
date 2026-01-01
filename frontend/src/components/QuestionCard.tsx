@@ -626,14 +626,17 @@ const QuestionCard = ({
       const tag = target?.tagName?.toLowerCase() || "";
       const isTextArea = tag === "textarea";
       const isInput = tag === "input";
+      const isSelect = tag === "select";
       const isEditable = target?.isContentEditable;
+      const shouldIgnore = (isTextArea || isInput || isEditable) && !isSelect;
+
+      if (shouldIgnore) {
+        return;
+      }
 
       if (
         mcqOptions.length &&
         question.ability_focus !== "tone" &&
-        !isInput &&
-        !isTextArea &&
-        !isEditable &&
         ["1", "2", "3", "4"].includes(event.key)
       ) {
         if (submitDisabled) {
@@ -650,9 +653,6 @@ const QuestionCard = ({
       if (
         mcqOptions.length &&
         question.ability_focus !== "tone" &&
-        !isInput &&
-        !isTextArea &&
-        !isEditable &&
         ["ArrowUp", "ArrowDown", "w", "s", "W", "S"].includes(event.key)
       ) {
         if (submitDisabled) {
