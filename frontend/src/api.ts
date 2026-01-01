@@ -113,7 +113,7 @@ export interface ChatMessage {
 
 export async function fetchWords(
   query: string,
-  includeLearned: boolean,
+  filter: "learned" | "unlearned",
   limit = 60,
   offset = 0
 ): Promise<Word[]> {
@@ -121,7 +121,11 @@ export async function fetchWords(
   if (query) {
     params.append("q", query);
   }
-  params.append("include_learned", includeLearned ? "true" : "false");
+  if (filter === "learned") {
+    params.append("learned_only", "true");
+  } else {
+    params.append("include_learned", "false");
+  }
   params.append("limit", String(limit));
   params.append("offset", String(offset));
   const res = await fetch(`${API_BASE}/words?${params.toString()}`);

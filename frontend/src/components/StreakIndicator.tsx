@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { DailyProgressResponse, fetchDailyProgress } from "../api";
 
 const defaultProgress: DailyProgressResponse = {
@@ -23,29 +23,35 @@ const StreakIndicator = () => {
   const [status, setStatus] = useState("");
   const [now, setNow] = useState(Date.now());
 
+  const loadProgress = useCallback(async () => {
+    try {
+      const data = await fetchDailyProgress();
+      setProgress(data);
+      setStatus("");
+    } catch (err) {
+      setStatus("Streak unavailable");
+    }
+  }, []);
+
   useEffect(() => {
     let mounted = true;
-    const load = async () => {
-      try {
-        const data = await fetchDailyProgress();
-        if (mounted) {
-          setProgress(data);
-          setStatus("");
-        }
-      } catch (err) {
-        if (mounted) {
-          setStatus("Streak unavailable");
-        }
+    const safeLoad = async () => {
+      if (!mounted) {
+        return;
       }
+      await loadProgress();
     };
-    load();
-    const onFocus = () => load();
+    void safeLoad();
+    const onFocus = () => void safeLoad();
+    const onRefresh = () => void safeLoad();
     window.addEventListener("focus", onFocus);
+    window.addEventListener("daily-progress-updated", onRefresh);
     return () => {
       mounted = false;
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("daily-progress-updated", onRefresh);
     };
-  }, []);
+  }, [loadProgress]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {

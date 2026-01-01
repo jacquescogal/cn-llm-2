@@ -353,6 +353,7 @@ def record_daily_snapshot(conn) -> None:
 def search_words(
     q: str = "",
     include_learned: bool = True,
+    learned_only: bool = False,
     limit: int = 50,
     offset: int = 0,
 ) -> List[WordDTO]:
@@ -381,7 +382,9 @@ def search_words(
             )
             params.extend([f"%{query}%", f"%{query.lower()}%", f"%{toned}%"])
 
-        if not include_learned:
+        if learned_only:
+            filters.append("is_learned = 1")
+        elif not include_learned:
             filters.append("is_learned = 0")
 
         where = f"WHERE {' AND '.join(filters)}" if filters else ""

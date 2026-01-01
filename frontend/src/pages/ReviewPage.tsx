@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AnswerResponse,
   Question,
@@ -35,6 +35,8 @@ const ReviewPage = () => {
   const [answeredCount, setAnsweredCount] = useState(0);
   const [loadingSession, setLoadingSession] = useState(false);
   const [questionStart, setQuestionStart] = useState<number | null>(null);
+  const confirmAcceptRef = useRef<HTMLButtonElement | null>(null);
+  const confirmOverrideRef = useRef<HTMLButtonElement | null>(null);
 
   const progressLabel = useMemo(() => {
     if (!totalQuestions) {
@@ -159,6 +161,7 @@ const ReviewPage = () => {
       setNextQuestion(null);
       setAnsweredCount(totalQuestions);
       await loadTimeline();
+      window.dispatchEvent(new Event("daily-progress-updated"));
     } else if (response.next_question) {
       setNextQuestion(response.next_question);
     } else {
@@ -221,6 +224,66 @@ const ReviewPage = () => {
   const sessionActive = Boolean(sessionId);
   const showModal = sessionActive || loadingSession;
   const disableStart = loadingSession || sessionActive;
+
+  useEffect(() => {
+    if (!needsConfirmation || currentQuestion?.type !== "open_meaning") {
+      return;
+    }
+    requestAnimationFrame(() => {
+      confirmAcceptRef.current?.focus();
+    });
+  }, [needsConfirmation, currentQuestion?.type, lastCorrect, currentQuestion?.id]);
+
+  useEffect(() => {
+    if (!needsConfirmation) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.shiftKey) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (lastCorrect) {
+        handleConfirmEvaluation(true);
+        return;
+      }
+      const active = document.activeElement as HTMLElement | null;
+      if (active === confirmOverrideRef.current) {
+        handleConfirmEvaluation(false);
+      } else {
+        handleConfirmEvaluation(true);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [needsConfirmation, lastCorrect, handleConfirmEvaluation]);
+
+  useEffect(() => {
+    if (!needsConfirmation || lastCorrect !== false) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase() || "";
+      const isEditable = target?.isContentEditable;
+      if (tag === "input" || tag === "textarea" || isEditable) {
+        return;
+      }
+      event.preventDefault();
+      const active = document.activeElement as HTMLElement | null;
+      if (active === confirmAcceptRef.current) {
+        confirmOverrideRef.current?.focus();
+      } else {
+        confirmAcceptRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [needsConfirmation, lastCorrect]);
 
   useEffect(() => {
     if (!showModal || (!submitted && !sessionComplete) || needsConfirmation) {
@@ -419,6 +482,7 @@ const ReviewPage = () => {
                           className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700"
                           onClick={() => handleConfirmEvaluation(true)}
                           disabled={confirming}
+                          ref={confirmAcceptRef}
                         >
                           Accept evaluation
                         </button>
@@ -428,6 +492,7 @@ const ReviewPage = () => {
                             className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
                             onClick={() => handleConfirmEvaluation(true)}
                             disabled={confirming}
+                            ref={confirmAcceptRef}
                           >
                             Accept (mark incorrect)
                           </button>
@@ -435,6 +500,7 @@ const ReviewPage = () => {
                             className="rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
                             onClick={() => handleConfirmEvaluation(false)}
                             disabled={confirming}
+                            ref={confirmOverrideRef}
                           >
                             Mark as correct
                           </button>

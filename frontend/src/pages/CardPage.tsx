@@ -28,7 +28,7 @@ import { applyToneNumberInput } from "../utils/toneInput";
 
 const CardPage = () => {
   const [query, setQuery] = useState("");
-  const [includeLearned, setIncludeLearned] = useState(false);
+  const [wordFilter, setWordFilter] = useState<"unlearned" | "learned">("unlearned");
   const [words, setWords] = useState<Word[]>([]);
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(true);
@@ -70,6 +70,8 @@ const CardPage = () => {
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
   const chatSuggestionsRef = useRef<HTMLDivElement | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const confirmAcceptRef = useRef<HTMLButtonElement | null>(null);
+  const confirmOverrideRef = useRef<HTMLButtonElement | null>(null);
 
   const chatSuggestions = [
     "How is this word commonly used?",
@@ -86,7 +88,7 @@ const CardPage = () => {
       const requestId = requestIdRef.current;
       fetchingRef.current = true;
       setLoadingMore(true);
-      const data = await fetchWords(query, includeLearned, 60, nextOffset);
+      const data = await fetchWords(query, wordFilter, 60, nextOffset);
       if (requestIdRef.current !== requestId) {
         fetchingRef.current = false;
         setLoadingMore(false);
@@ -106,7 +108,7 @@ const CardPage = () => {
       fetchingRef.current = false;
       setLoadingMore(false);
     },
-    [includeLearned, query]
+    [wordFilter, query]
   );
 
   useEffect(() => {
@@ -129,7 +131,7 @@ const CardPage = () => {
       setWords([]);
       setHasMore(false);
     });
-  }, [query, includeLearned, loadPage]);
+  }, [query, wordFilter, loadPage]);
 
   useEffect(() => {
     if (focusedIndex !== -1 || !words.length) {
@@ -333,6 +335,7 @@ const CardPage = () => {
       setAnsweredCount(totalQuestions);
       await loadPage(0, true);
       await loadDailyProgress();
+      window.dispatchEvent(new Event("daily-progress-updated"));
       if (selectedWord) {
         const updated = await fetchWord(selectedWord.word_id);
         setSelectedWord(updated);
@@ -452,6 +455,66 @@ const CardPage = () => {
   const showSessionModal = sessionActive || loading;
   const showWordModal = Boolean(selectedWord) && !showSessionModal;
   const modalOpen = showSessionModal || showWordModal;
+
+  useEffect(() => {
+    if (!needsConfirmation || currentQuestion?.type !== "open_meaning") {
+      return;
+    }
+    requestAnimationFrame(() => {
+      confirmAcceptRef.current?.focus();
+    });
+  }, [needsConfirmation, currentQuestion?.type, lastCorrect, currentQuestion?.id]);
+
+  useEffect(() => {
+    if (!needsConfirmation) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.shiftKey) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (lastCorrect) {
+        handleConfirmEvaluation(true);
+        return;
+      }
+      const active = document.activeElement as HTMLElement | null;
+      if (active === confirmOverrideRef.current) {
+        handleConfirmEvaluation(false);
+      } else {
+        handleConfirmEvaluation(true);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [needsConfirmation, lastCorrect, handleConfirmEvaluation]);
+
+  useEffect(() => {
+    if (!needsConfirmation || lastCorrect !== false) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase() || "";
+      const isEditable = target?.isContentEditable;
+      if (tag === "input" || tag === "textarea" || isEditable) {
+        return;
+      }
+      event.preventDefault();
+      const active = document.activeElement as HTMLElement | null;
+      if (active === confirmAcceptRef.current) {
+        confirmOverrideRef.current?.focus();
+      } else {
+        confirmAcceptRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [needsConfirmation, lastCorrect]);
 
   useEffect(() => {
     if (!showSessionModal || (!submitted && !sessionComplete) || needsConfirmation) {
@@ -693,15 +756,57 @@ const CardPage = () => {
         </div>
         <SearchBar value={query} onChange={setQuery} />
         {randomNotice && <div className="text-sm text-slate-500">{randomNotice}</div>}
-        <label className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:border-slate-300">
-          <input
-            type="checkbox"
-            className="h-4 w-4"
-            checked={includeLearned}
-            onChange={(event) => setIncludeLearned(event.target.checked)}
-          />
-          Include learned words
-        </label>
+        <div
+          className="flex w-full cursor-pointer items-center rounded-full border border-slate-200 bg-white p-1.5 text-sm font-semibold shadow-sm"
+          role="button"
+          tabIndex={0}
+          onClick={() =>
+            setWordFilter((prev) => (prev === "unlearned" ? "learned" : "unlearned"))
+          }
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              setWordFilter((prev) =>
+                prev === "unlearned" ? "learned" : "unlearned"
+              );
+            }
+          }}
+        >
+          <button
+            className={[
+              "flex-1 rounded-full px-4 py-2 text-center transition",
+              wordFilter === "unlearned"
+                ? "bg-slate-900 text-white"
+                : "text-slate-600 hover:text-slate-800"
+            ].join(" ")}
+            onClick={(event) => {
+              event.stopPropagation();
+              setWordFilter((prev) =>
+                prev === "unlearned" ? "learned" : "unlearned"
+              );
+            }}
+            type="button"
+          >
+            To learn
+          </button>
+          <button
+            className={[
+              "flex-1 rounded-full px-4 py-2 text-center transition",
+              wordFilter === "learned"
+                ? "bg-slate-900 text-white"
+                : "text-slate-600 hover:text-slate-800"
+            ].join(" ")}
+            onClick={(event) => {
+              event.stopPropagation();
+              setWordFilter((prev) =>
+                prev === "unlearned" ? "learned" : "unlearned"
+              );
+            }}
+            type="button"
+          >
+            Learned
+          </button>
+        </div>
       </header>
 
       <section className="space-y-3">
@@ -805,13 +910,13 @@ const CardPage = () => {
             )}
             </div>
             {selectedWord.is_learned && (
-              <div className="flex h-full w-full max-w-sm flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-xl">
+              <div className="flex h-full w-full max-w-sm flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-xl max-h-[80vh] min-h-0 overflow-visible">
                 <div className="flex items-center justify-between">
                   <div className="text-sm font-semibold text-slate-800">
                     Ask about {selectedWord.hanzi}
                   </div>
                 </div>
-                <div className="mt-3 flex-1 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700 min-h-[18rem]">
+                <div className="mt-3 flex-1 min-h-0 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700 min-h-[18rem]">
                   {chatMessages.length === 0 && (
                     <div className="space-y-3 text-xs text-slate-500">
                       <div>Try one of these:</div>
@@ -886,7 +991,7 @@ const CardPage = () => {
                       Suggestions
                     </button>
                     {showSuggestions && (
-                      <div className="absolute right-0 top-full z-20 mt-2 w-64 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                      <div className="absolute right-0 bottom-full z-20 mb-2 w-64 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
                         <div className="text-[10px] uppercase tracking-wide text-slate-400">
                           Suggested questions
                         </div>
@@ -990,6 +1095,7 @@ const CardPage = () => {
                           className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700"
                           onClick={() => handleConfirmEvaluation(true)}
                           disabled={confirming}
+                          ref={confirmAcceptRef}
                         >
                           Accept evaluation
                         </button>
@@ -999,6 +1105,7 @@ const CardPage = () => {
                             className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
                             onClick={() => handleConfirmEvaluation(true)}
                             disabled={confirming}
+                            ref={confirmAcceptRef}
                           >
                             Accept (mark incorrect)
                           </button>
@@ -1006,6 +1113,7 @@ const CardPage = () => {
                             className="rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
                             onClick={() => handleConfirmEvaluation(false)}
                             disabled={confirming}
+                            ref={confirmOverrideRef}
                           >
                             Mark as correct
                           </button>
