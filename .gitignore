@@ -1,0 +1,14 @@
+.env
+.env.*
+.DS_Store
+*.pyc
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+frontend/node_modules/
+frontend/.vite/
+backend/data/app.db
+generated/gpt_cache/
+generated/gpt_logs.jsonl
