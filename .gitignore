@@ -23,3 +23,5 @@ generated/gpt_logs.jsonl
 generated/*
 !generated/question_cards.csv.gz
 !generated/question_dependencies.csv.gz
+.codex
+*.tsbuildinfo

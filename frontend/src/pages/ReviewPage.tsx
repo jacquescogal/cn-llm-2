@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AnswerResponse,
+  API_BASE,
   Question,
   confirmOpenMeaning,
   fetchNextQuestion,
@@ -82,7 +83,7 @@ const ReviewPage = () => {
 
   const abortSession = async (id: number) => {
     await fetch(
-      `${import.meta.env.VITE_API_BASE || "http://localhost:8000"}/sessions/${id}/abort`,
+      `${API_BASE}/sessions/${id}/abort`,
       { method: "POST" }
     );
   };

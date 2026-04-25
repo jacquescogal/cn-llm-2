@@ -12,20 +12,52 @@ ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 BACKEND_DIR="$ROOT/backend"
 FRONTEND_DIR="$ROOT/frontend"
+REQUIREMENTS="$BACKEND_DIR/requirements.txt"
+VENV_DIR="$BACKEND_DIR/.venv"
+PYTHON="$VENV_DIR/bin/python"
+REQUIREMENTS_STAMP="$VENV_DIR/.requirements.sha256"
 
-PYTHON="$BACKEND_DIR/.venv/bin/python"
 if [ ! -x "$PYTHON" ]; then
-  PYTHON="$(command -v python3 || command -v python || true)"
-fi
+  BASE_PYTHON="$(command -v python3 || command -v python || true)"
+  if [ -z "${BASE_PYTHON:-}" ]; then
+    echo "Python not found." >&2
+    exit 1
+  fi
 
-if [ -z "${PYTHON:-}" ]; then
-  echo "Python not found." >&2
-  exit 1
+  echo "Creating backend virtual environment..."
+  "$BASE_PYTHON" -m venv "$BACKEND_DIR/.venv"
 fi
 
 if ! command -v npm >/dev/null 2>&1; then
   echo "npm not found." >&2
   exit 1
+fi
+
+hash_requirements() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$REQUIREMENTS" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$REQUIREMENTS" | awk '{print $1}'
+  else
+    cksum "$REQUIREMENTS" | awk '{print $1 "-" $2}'
+  fi
+}
+
+requirements_hash="$(hash_requirements)"
+installed_hash=""
+if [ -f "$REQUIREMENTS_STAMP" ]; then
+  installed_hash="$(cat "$REQUIREMENTS_STAMP")"
+fi
+
+if [ "$installed_hash" != "$requirements_hash" ] || ! "$PYTHON" -c "import uvicorn" >/dev/null 2>&1; then
+  echo "Installing backend dependencies..."
+  "$PYTHON" -m pip install -r "$BACKEND_DIR/requirements.txt"
+  printf '%s\n' "$requirements_hash" > "$REQUIREMENTS_STAMP"
+fi
+
+if [ ! -x "$FRONTEND_DIR/node_modules/.bin/vite" ]; then
+  echo "Installing frontend dependencies..."
+  (cd "$FRONTEND_DIR" && npm install)
 fi
 
 pids=()
@@ -37,11 +69,11 @@ cleanup() {
 trap cleanup INT TERM EXIT
 
 echo "Starting backend..."
-(cd "$BACKEND_DIR" && "$PYTHON" -m uvicorn main:app --reload) &
+(cd "$BACKEND_DIR" && "$PYTHON" -m uvicorn main:app --reload --host 0.0.0.0 --port 8000) &
 pids+=("$!")
 
 echo "Starting frontend..."
-(cd "$FRONTEND_DIR" && npm run dev) &
+(cd "$FRONTEND_DIR" && npm run dev -- --host 0.0.0.0 --port 5173) &
 pids+=("$!")
 
 open_url() {
@@ -58,4 +90,7 @@ open_url() {
   open_url "http://localhost:5173"
 ) &
 
-wait
+set +e
+wait -n "${pids[@]}"
+status="$?"
+exit "$status"

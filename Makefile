@@ -59,7 +59,8 @@ status:
 			nc -z 127.0.0.1 "$$port" >/dev/null 2>&1 && return 0; \
 			return 1; \
 		else \
-			return 2; \
+			( echo > /dev/tcp/127.0.0.1/$$port ) >/dev/null 2>&1 && return 0; \
+			return 1; \
 		fi; \
 	}; \
 	http_ok() { \

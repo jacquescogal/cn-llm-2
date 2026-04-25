@@ -6,6 +6,7 @@ import {
   Word,
   WordCardState,
   WordRequirement,
+  API_BASE,
   confirmOpenMeaning,
   fetchDailyProgress,
   fetchNextQuestion,
@@ -407,7 +408,7 @@ const CardPage = () => {
       return;
     }
     await fetch(
-      `${import.meta.env.VITE_API_BASE || "http://localhost:8000"}/sessions/${sessionId}/abort`,
+      `${API_BASE}/sessions/${sessionId}/abort`,
       {
         method: "POST"
       }
@@ -680,7 +681,10 @@ const CardPage = () => {
     if (!trimmed || chatLoading) {
       return;
     }
-    const nextMessages = [...chatMessages, { role: "user", content: trimmed }];
+    const nextMessages: ChatMessage[] = [
+      ...chatMessages,
+      { role: "user", content: trimmed }
+    ];
     setChatMessages(nextMessages);
     setChatInput("");
     setChatStatus("");
@@ -1021,7 +1025,7 @@ const CardPage = () => {
                           ? "cursor-not-allowed bg-slate-200 text-slate-500"
                           : "bg-slate-900 text-white hover:bg-slate-700"
                       ].join(" ")}
-                      onClick={handleSendChat}
+                      onClick={() => handleSendChat()}
                       disabled={chatLoading || !chatInput.trim()}
                     >
                       Send

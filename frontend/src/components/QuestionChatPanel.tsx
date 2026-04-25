@@ -33,7 +33,7 @@ const QuestionChatPanel = ({ questionId, visible }: QuestionChatPanelProps) => {
     if (!trimmed || loading) {
       return;
     }
-    const next = [...messages, { role: "user", content: trimmed }];
+    const next: ChatMessage[] = [...messages, { role: "user", content: trimmed }];
     setMessages(next);
     setInput("");
     setStatus("");
