@@ -1,4 +1,4 @@
-.PHONY: run stop status open
+.PHONY: run stop status open compress-seed-data
 
 BACKEND_PORT ?= 8000
 FRONTEND_PORT ?= 5173
@@ -7,6 +7,9 @@ FRONTEND_HEALTH_URL ?= http://localhost:$(FRONTEND_PORT)/
 
 run:
 	bash scripts/dev.sh
+
+compress-seed-data:
+	python3 scripts/compress_generated_seed_data.py
 
 stop:
 	@set -u; \

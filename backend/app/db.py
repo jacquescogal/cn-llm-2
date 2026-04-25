@@ -1,9 +1,10 @@
 import csv
+import gzip
 import json
 import os
 import sqlite3
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, TextIO, Tuple
 
 TONE_MAP = {
     "\u0101": "a",
@@ -220,6 +221,21 @@ def table_has_rows(conn: sqlite3.Connection, table: str) -> bool:
     return cur.fetchone() is not None
 
 
+def resolve_seed_csv(csv_path: Path) -> Optional[Path]:
+    if csv_path.exists():
+        return csv_path
+    gz_path = csv_path.with_suffix(csv_path.suffix + ".gz")
+    if gz_path.exists():
+        return gz_path
+    return None
+
+
+def open_seed_csv(csv_path: Path) -> TextIO:
+    if csv_path.suffix == ".gz":
+        return gzip.open(csv_path, mode="rt", newline="", encoding="utf-8")
+    return csv_path.open(newline="", encoding="utf-8")
+
+
 def load_words(conn: sqlite3.Connection, csv_path: Path) -> None:
     with csv_path.open(newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
@@ -255,7 +271,7 @@ def load_word_map(conn: sqlite3.Connection, csv_path: Path) -> None:
 
 
 def load_question_cards(conn: sqlite3.Connection, csv_path: Path) -> None:
-    with csv_path.open(newline="", encoding="utf-8") as handle:
+    with open_seed_csv(csv_path) as handle:
         reader = csv.DictReader(handle)
         rows = [
             (
@@ -283,7 +299,7 @@ def load_question_cards(conn: sqlite3.Connection, csv_path: Path) -> None:
 
 
 def load_question_dependencies(conn: sqlite3.Connection, csv_path: Path) -> None:
-    with csv_path.open(newline="", encoding="utf-8") as handle:
+    with open_seed_csv(csv_path) as handle:
         reader = csv.DictReader(handle)
         rows = [(int(row["question_id"]), int(row["hanzi_id"])) for row in reader]
     conn.executemany(
@@ -298,6 +314,8 @@ def init_db() -> None:
     map_csv = root / "hanzi_data" / "hsk3_word_map.csv"
     questions_csv = root / "generated" / "question_cards.csv"
     deps_csv = root / "generated" / "question_dependencies.csv"
+    questions_seed = resolve_seed_csv(questions_csv)
+    deps_seed = resolve_seed_csv(deps_csv)
 
     conn = get_connection()
     try:
@@ -306,10 +324,10 @@ def init_db() -> None:
             load_words(conn, word_csv)
         if not table_has_rows(conn, "word_map") and map_csv.exists():
             load_word_map(conn, map_csv)
-        if questions_csv.exists() and not table_has_rows(conn, "question_cards"):
-            load_question_cards(conn, questions_csv)
-        if deps_csv.exists() and not table_has_rows(conn, "question_dependencies"):
-            load_question_dependencies(conn, deps_csv)
+        if questions_seed is not None and not table_has_rows(conn, "question_cards"):
+            load_question_cards(conn, questions_seed)
+        if deps_seed is not None and not table_has_rows(conn, "question_dependencies"):
+            load_question_dependencies(conn, deps_seed)
     finally:
         conn.close()
 
